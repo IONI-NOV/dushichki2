@@ -1,0 +1,135 @@
+// Плащане с карта през Stripe Checkout.
+//   { action: "create", order_id, test? }        -> { url } (пренасочване към Stripe) или { disabled: true }
+//   { action: "confirm", order_id, session_id }  -> { paid, order }
+// Цената се смята тук, на сървъра, по данните на поръчката – не се взима от браузъра.
+// Secret (Supabase → Edge Functions → Secrets): STRIPE_SECRET_KEY – тестов (sandbox) или истински ключ от Stripe.
+// С тестов ключ плащането е включено само за посещения с ?stripe=test, за да не попадат истински клиенти на тестово плащане.
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+const json = (b: unknown, status = 200) =>
+  new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+// Същите цени като в lib/data.js (евроцента)
+const PRICE: Record<string, number> = { "Худи": 4999, "Блуза": 4199, "Тениска": 3499 };
+const TEXT_ADD = 100;
+const SHIP: Record<string, number> = { "До офис": 269, "До адрес": 528 };
+const ORIGINS = ["https://dushichki.com", "https://www.dushichki.com", "http://localhost:3000", "http://localhost:8000"];
+
+type Order = Record<string, any>;
+
+function priceOrder(o: Order) {
+  const lines: { name: string; amount: number }[] = [];
+  for (const it of (o.items || []) as Record<string, any>[]) {
+    const base = PRICE[String(it["Дреха"])];
+    if (!base) throw new Error("unknown product");
+    const amount = base + (String(it["Текст"] || "").trim() ? TEXT_ADD : 0);
+    const name = `${it["Дреха"]} – ${it["Модел"]} (${it["Цвят"]}, ${it["Размер"]})`.slice(0, 250);
+    lines.push({ name, amount });
+  }
+  const ship = SHIP[String(o["Доставка"])];
+  if (ship == null || !lines.length) throw new Error("bad order");
+  lines.push({ name: `Доставка – ${o["Куриер"]}, ${String(o["Доставка"]).toLowerCase()}`, amount: ship });
+  return { lines, total: lines.reduce((s, l) => s + l.amount, 0) };
+}
+
+async function stripe(path: string, init: { method?: string; form?: Record<string, string> } = {}) {
+  const key = Deno.env.get("STRIPE_SECRET_KEY")!;
+  const r = await fetch("https://api.stripe.com/v1/" + path, {
+    method: init.method || (init.form ? "POST" : "GET"),
+    headers: { Authorization: "Bearer " + key, ...(init.form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) },
+    body: init.form ? new URLSearchParams(init.form) : undefined,
+  });
+  const j = await r.json();
+  if (!r.ok) { console.error("stripe", path, j?.error?.message); throw new Error("stripe"); }
+  return j;
+}
+
+// Отбелязва поръчката като платена (само веднъж) и праща потвърдителното писмо.
+async function markPaid(sb: ReturnType<typeof createClient>, orderId: string, session: Record<string, any>) {
+  if (session.payment_status !== "paid" || session.client_reference_id !== orderId) return false;
+  const { data } = await sb.from("orders")
+    .update({ "Статус": "Платена", "Платено_на": new Date().toISOString() })
+    .eq("id", orderId).eq("Статус", "Нова").eq("stripe_session", session.id)
+    .select("id");
+  if (data && data.length) {
+    try {
+      await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/order-email", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ order_id: orderId }),
+      });
+    } catch (e) { console.error("email", e); }
+  }
+  return true;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ error: "method" }, 405);
+  let body: Record<string, any> = {};
+  try { body = await req.json(); } catch { /* ignore */ }
+  const id = String(body.order_id || "");
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "bad id" }, 400);
+
+  const key = Deno.env.get("STRIPE_SECRET_KEY") || "";
+  const testKey = key.split("_")[1] === "test"; // тестов ключ от sandbox
+  if (!key || (testKey && body.test !== true && body.action === "create")) return json({ disabled: true });
+
+  const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const { data: o } = await sb.from("orders").select("*").eq("id", id).maybeSingle();
+  if (!o) return json({ error: "Поръчката не е намерена." }, 404);
+  const num = String(o.id).slice(0, 8).toUpperCase();
+
+  try {
+    if (body.action === "confirm") {
+      const sid = String(body.session_id || "");
+      if (!/^cs_[A-Za-z0-9_]+$/.test(sid) || sid !== o.stripe_session) return json({ paid: o["Статус"] === "Платена", order: num });
+      const s = await stripe("checkout/sessions/" + sid);
+      await markPaid(sb, id, s);
+      const { data: again } = await sb.from("orders").select("Статус").eq("id", id).single();
+      return json({ paid: again?.["Статус"] === "Платена", order: num });
+    }
+
+    if (body.action !== "create") return json({ error: "action" }, 400);
+    if (o["Статус"] !== "Нова") return json({ error: "Тази поръчка вече е платена или приключена." }, 409);
+    if (Date.now() - new Date(o["Дата"]).getTime() > 60 * 60 * 1000) return json({ error: "Поръчката е изтекла. Направи я отново." }, 409);
+
+    // Ако вече има отворена сесия за поръчката – върни нея, вместо да правиш нова.
+    if (o.stripe_session) {
+      const old = await stripe("checkout/sessions/" + o.stripe_session);
+      if (old.status === "open" && old.url) return json({ url: old.url });
+      if (old.payment_status === "paid") return json({ error: "Тази поръчка вече е платена." }, 409);
+    }
+
+    const { lines, total } = priceOrder(o);
+    if (total !== Number(o["Сума_евроцента"])) await sb.from("orders").update({ "Сума_евроцента": total }).eq("id", id);
+
+    const origin = ORIGINS.includes(req.headers.get("origin") || "") ? req.headers.get("origin")! : ORIGINS[0];
+    const form: Record<string, string> = {
+      mode: "payment",
+      locale: "bg",
+      client_reference_id: id,
+      customer_email: String(o["Имейл"] || ""),
+      "metadata[order_id]": id,
+      "payment_intent_data[metadata][order_id]": id,
+      "payment_intent_data[description]": `Поръчка ${num} – Душички`,
+      success_url: `${origin}/?paid=${id}&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${origin}/?canceled=1`,
+    };
+    lines.forEach((l, i) => {
+      form[`line_items[${i}][quantity]`] = "1";
+      form[`line_items[${i}][price_data][currency]`] = "eur";
+      form[`line_items[${i}][price_data][unit_amount]`] = String(l.amount);
+      form[`line_items[${i}][price_data][product_data][name]`] = l.name;
+    });
+    const s = await stripe("checkout/sessions", { form });
+    await sb.from("orders").update({ stripe_session: s.id }).eq("id", id).eq("Статус", "Нова");
+    return json({ url: s.url });
+  } catch (e) {
+    console.error(e);
+    return json({ error: "Плащането не можа да започне. Опитай пак след малко." }, 502);
+  }
+});

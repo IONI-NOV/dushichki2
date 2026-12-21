@@ -1,6 +1,6 @@
 'use client';
 import { D1 } from '../lib/d1path';
-import { supabaseEnabled, currentUser, onUserChange, onAuthEvent } from '../lib/supabase';
+import { supabaseEnabled, currentUser, onUserChange, onAuthEvent, confirmPayment, stripeTestMode } from '../lib/supabase';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HeartSymbol } from './Icons';
 import ProductDialog from './ProductDialog';
@@ -289,7 +289,7 @@ export default function Shop() {
 
   // връзка с PHP бекенда + връщане от Stripe
   useEffect(() => {
-    if (supabaseEnabled) { afterPay(); return; }
+    if (supabaseEnabled) { stripeTestMode(); afterPay(); return; }
     api('ping').then((j) => {
       setApiOk(true); setCfg(j); setUser(j.user || null);
       afterPay();
@@ -309,7 +309,8 @@ export default function Shop() {
       history.replaceState(null, '', location.pathname);
       setView({ name: 'confirming' }); setCartOpen(true);
       try {
-        const r = await api('confirm', null, '&order=' + encodeURIComponent(id) + '&session_id=' + encodeURIComponent(sid));
+        const r = supabaseEnabled ? await confirmPayment(id, sid)
+          : await api('confirm', null, '&order=' + encodeURIComponent(id) + '&session_id=' + encodeURIComponent(sid));
         if (r.paid) { setCart([]); setView({ name: 'thanks', order: r.order }); return; }
         setView({ name: 'msg', text: 'Плащането още не е потвърдено. Ако е минало, ще получиш имейл. При въпрос пиши на info@dushichki.com.' });
       } catch (e) {

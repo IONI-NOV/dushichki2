@@ -1,8 +1,11 @@
 // Sends the "we received your order" e-mail from info@dushichki.com (via SMTP) and a copy to the owner.
-// Secrets (Supabase → Edge Functions → Secrets): SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, OWNER_EMAIL (optional).
+// Secrets (Supabase → Edge Functions → Secrets): SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM (optional, defaults to SMTP_USER), OWNER_EMAIL (optional).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { SMTPClient } from "https://deno.land/x/denomailer@1.6.0/mod.ts";
+import nodemailer from "npm:nodemailer@6.9.16";
+
+// ДАННИ НА ТЪРГОВЕЦА – попълни след регистрацията на фирмата (излизат в подвала на писмото).
+const TRADER = "Душички ЕООД, ЕИК 209080474, гр. София 1324, жк. Люлин, бл. 722, вх. Б, ет. 2, ап. 24";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -12,6 +15,24 @@ const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
 const esc = (s: unknown) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+const RED = "#DC0A1E";
+const row = (label: string, value: string) =>
+  value ? `<tr><td style="padding:4px 0;color:#8a7f7f;font-size:14px;width:110px;vertical-align:top">${label}</td><td style="padding:4px 0;font-size:14px;color:#2b2323">${value}</td></tr>` : "";
+
+const layout = (title: string, intro: string, content: string, footer: string) => `<!DOCTYPE html>
+<html lang="bg"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+<body style="margin:0;padding:0;background:#f6f3ef;font-family:Arial,Helvetica,sans-serif;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f6f3ef;"><tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background:#ffffff;border-radius:12px;">
+<tr><td align="center" style="padding:28px 32px 4px 32px;"><a href="https://dushichki.com" style="font-size:26px;font-weight:bold;color:#2b2323;text-decoration:none;">Душички</a></td></tr>
+<tr><td style="padding:16px 32px 0 32px;color:#2b2323;">
+<h1 style="margin:0 0 12px 0;font-size:22px;text-align:center;color:${RED};">${title}</h1>
+<p style="margin:0 0 20px 0;font-size:15px;line-height:1.6;text-align:center;">${intro}</p>
+</td></tr>
+<tr><td style="padding:0 32px 8px 32px;">${content}</td></tr>
+<tr><td style="padding:16px 32px 28px 32px;border-top:1px solid #eeeae5;color:#9a9090;font-size:12px;line-height:1.6;text-align:center;">${footer}</td></tr>
+</table></td></tr></table></body></html>`;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -23,66 +44,106 @@ Deno.serve(async (req) => {
 
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
-  // Claim the order: only a fresh order (< 15 min) whose e-mail was not sent yet -> prevents repeats and abuse.
-  const since = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+  // Кога се праща писмо:
+  //  - платена поръчка (Stripe) – веднъж, без срок;
+  //  - поръчка без плащане (Stripe изключен) – веднъж и само до 15 мин. след поръчката.
+  // Поръчка, тръгнала към Stripe (има stripe_session), но още неплатена, не получава писмо.
+  const { data: cur, error: e1 } = await sb.from("orders")
+    .select("Статус, Дата, stripe_session, Писмо_изпратено").eq("id", id).maybeSingle();
+  if (e1) return json({ error: "db" }, 500);
+  if (!cur || cur["Писмо_изпратено"]) return json({ ok: true, skipped: true });
+  const paid = cur["Статус"] === "Платена";
+  const fresh = Date.now() - new Date(cur["Дата"]).getTime() < 15 * 60 * 1000;
+  if (!paid && !(fresh && !cur.stripe_session && cur["Статус"] === "Нова")) return json({ ok: true, skipped: true });
+
   const { data: rows, error } = await sb.from("orders")
     .update({ "Писмо_изпратено": true })
-    .eq("id", id).eq("Писмо_изпратено", false).gt("Дата", since)
+    .eq("id", id).eq("Писмо_изпратено", false)
     .select("*");
   if (error) return json({ error: "db" }, 500);
   if (!rows || !rows.length) return json({ ok: true, skipped: true });
   const o = rows[0];
 
-  const full = `${o["Име"]} ${o["Фамилия"] || ""}`.trim();
   const num = String(o.id).slice(0, 8).toUpperCase();
-  const items = (o.items || []).map((it: Record<string, unknown>) => `
-    <li style="margin-bottom:10px"><b>${esc(it["Дреха"])}</b> – ${esc(it["Модел"])}<br>
-    Цвят: ${esc(it["Цвят"])} · Размер: ${esc(it["Размер"])} · €${esc(it["Цена_евро"])}
-    ${it["Текст"] ? `<br>Текст: ${esc(it["Текст"])}` : ""}
-    ${it["Ореол"] ? `<br>Ореол/криле: ${esc(it["Ореол"])} за ${esc(it["За_кого"])}` : ""}
-    ${it["История"] ? `<br>История: ${esc(it["История"])}` : ""}
-    ${it["Бележки"] ? `<br>Бележки: ${esc(it["Бележки"])}` : ""}</li>`).join("");
   const total = (Number(o["Сума_евроцента"]) / 100).toFixed(2);
-  const ship = (Number((o.delivery as Record<string, unknown> | null)?.["shipping_cents"] ?? 0) / 100).toFixed(2);
+  const date = new Date(o["Дата"]).toLocaleDateString("bg-BG", { timeZone: "Europe/Sofia" });
 
-  const body = (intro: string) => `<div style="font-family:Arial,sans-serif;color:#2b2323;max-width:560px">
-    <h2 style="color:#DC0A1E">${intro}</h2>
-    <p>Поръчка <b>${num}</b></p>
-    <ul style="padding-left:18px">${items}</ul>
-    <p><b>Доставка:</b> ${esc(o["Куриер"])} (${esc(o["Доставка"])}): ${esc(o["Адрес"])}</p>
-    <p><b>Получател:</b> ${esc(full)}, ${esc(o["Телефон"])}</p>
-    <p>Доставка: €${ship}</p>
-    <p><b>Общо с доставка: €${total}</b></p>
-    ${o["Снимка"] ? `<p>Снимка: <a href="${esc(o["Снимка"])}">отвори</a></p>` : ""}</div>`;
+  const items = (o.items || []).map((it: Record<string, unknown>) => {
+    const extra = [
+      it["Текст"] ? `Текст: ${esc(it["Текст"])}` : "",
+      it["Ореол"] ? `Ореол/крила: ${esc(it["Ореол"])}${it["За_кого"] ? ` за ${esc(it["За_кого"])}` : ""}` : "",
+      it["История"] ? `История: ${esc(it["История"])}` : "",
+      it["Бележки"] ? `Бележки: ${esc(it["Бележки"])}` : "",
+    ].filter(Boolean).join("<br>");
+    return `<tr><td style="padding:12px 0;border-bottom:1px solid #f0ebe6;vertical-align:top;">
+      <div style="font-size:15px;font-weight:bold;color:#2b2323;">${esc(it["Дреха"])}${it["Модел"] ? ` – ${esc(it["Модел"])}` : ""}</div>
+      <div style="font-size:13px;color:#8a7f7f;margin-top:2px;">Цвят: ${esc(it["Цвят"])} · Размер: ${esc(it["Размер"])}</div>
+      ${extra ? `<div style="font-size:13px;color:#5a5050;margin-top:6px;line-height:1.5;">${extra}</div>` : ""}
+    </td><td style="padding:12px 0 12px 12px;border-bottom:1px solid #f0ebe6;text-align:right;vertical-align:top;font-size:15px;white-space:nowrap;">${it["Цена_евро"] != null ? `€${esc(it["Цена_евро"])}` : ""}</td></tr>`;
+  }).join("");
+
+  const summary = `
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#faf7f4;border-radius:8px;margin-bottom:16px;">
+      <tr><td style="padding:14px 16px;font-size:14px;color:#2b2323;">Номер на поръчка: <b style="font-size:16px;">${num}</b><br><span style="color:#8a7f7f;">Дата: ${esc(date)}</span></td></tr>
+    </table>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">${items}
+      <tr><td style="padding:14px 0;font-size:16px;font-weight:bold;">Общо за артикулите</td>
+          <td style="padding:14px 0;text-align:right;font-size:16px;font-weight:bold;color:${RED};">€${total}</td></tr>
+    </table>
+    <h3 style="margin:16px 0 6px 0;font-size:15px;color:#2b2323;">Доставка</h3>
+    <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:8px;">
+      ${row("Получател", `${esc(o["Име"])} ${esc(o["Фамилия"])}`)}
+      ${row("Телефон", esc(o["Телефон"]))}
+      ${row("Куриер", `${esc(o["Куриер"])} (${esc(o["Доставка"])})`)}
+      ${row("Адрес", esc(o["Адрес"]))}
+    </table>
+    ${o["Снимка"] ? `<p style="font-size:14px;">Снимка: <a href="${esc(o["Снимка"])}" style="color:${RED};">отвори</a></p>` : ""}`;
 
   const user = Deno.env.get("SMTP_USER")!;
-  const smtp = new SMTPClient({
-    connection: {
-      hostname: Deno.env.get("SMTP_HOST") || "smtp.hostinger.com",
-      port: Number(Deno.env.get("SMTP_PORT") || 465),
-      tls: true,
-      auth: { username: user, password: Deno.env.get("SMTP_PASS")! },
-    },
+  const from = Deno.env.get("SMTP_FROM") || user; // e.g. info@dushichki.com when SMTP_USER is a Brevo login
+  const to = String(o["Имейл"] ?? "").trim().replace(/\s+/g, "");
+  const port = Number(Deno.env.get("SMTP_PORT") || 465);
+  const smtp = nodemailer.createTransport({
+    host: Deno.env.get("SMTP_HOST") || "smtp.hostinger.com",
+    port,
+    secure: port === 465,
+    auth: { user, pass: Deno.env.get("SMTP_PASS")! },
   });
+
+  // Законова бележка за клиента (персонализирани стоки, гаранция, Общи условия)
+  const legalNote = `<p style="margin:0 0 8px 0;">Това писмо е потвърждение за поръчката и съдържа нейното обобщение. Продуктите се изработват по твоя снимка и избор, затова <b>нямаш право да се откажеш от договора</b> (чл. 57 от Закона за защита на потребителите). Законовата 2-годишна гаранция при дефект или несъответствие остава.</p>
+    <p style="margin:0 0 8px 0;"><a href="https://dushichki.com" style="color:#9a9090;">Общи условия и Политика за поверителност</a> – в подвала на сайта (dushichki.com).</p>
+    ${TRADER ? `<p style="margin:0 0 8px 0;">${esc(TRADER)}</p>` : ""}`;
+
+  const customerHtml = layout(
+    paid ? "Благодарим ти! Поръчката ти е платена ❤️" : "Благодарим ти! Получихме поръчката ти ❤️",
+    `Здравей, ${esc(o["Име"])}! ${paid ? "Получихме плащането ти с карта." : "Ще се свържем с теб за плащането и потвърждение."} Изработката отнема до 7 календарни дни, след което пратката тръгва с куриер.`,
+    summary,
+    `${legalNote}<p style="margin:0;">Въпроси? Просто отговори на този имейл или пиши на <a href="mailto:${esc(from)}" style="color:#9a9090;">${esc(from)}</a></p>`,
+  );
+  const ownerHtml = layout(
+    `Нова поръчка ${num}`,
+    `От ${esc(o["Име"])} ${esc(o["Фамилия"])} · ${esc(to)}`,
+    summary,
+    "Автоматично писмо от dushichki.com",
+  );
+
   try {
-    await smtp.send({
-      from: `Душички <${user}>`, to: o["Имейл"],
-      subject: `Получихме поръчката ти (${num})`,
-      html: body("Благодарим ти! Получихме поръчката ти ❤️") +
-        `<p>Ще се свържем с теб за плащането и потвърждение. Изработката отнема до 7 календарни дни, след което пратката тръгва с куриер.</p>
-         <p>Въпроси: пиши ни на ${esc(user)}</p>`,
+    await smtp.sendMail({
+      from: { name: "Душички", address: from }, to, replyTo: from,
+      subject: paid ? `Поръчка №${num} е платена` : `Получихме поръчката ти №${num}`,
+      html: customerHtml,
     });
-    await smtp.send({
-      from: `Душички <${user}>`, to: Deno.env.get("OWNER_EMAIL") || user,
-      subject: `Нова поръчка ${num} – ${full}`,
-      html: body("Нова поръчка") + `<p>Клиент: ${esc(o["Имейл"])}</p>`,
+    await smtp.sendMail({
+      from: { name: "Душички", address: from }, to: Deno.env.get("OWNER_EMAIL") || from, replyTo: to,
+      subject: `${paid ? "Платена" : "Нова"} поръчка ${num} – ${o["Име"]}`,
+      html: ownerHtml,
     });
-    await smtp.close();
   } catch (e) {
-    try { await smtp.close(); } catch { /* ignore */ }
     await sb.from("orders").update({ "Писмо_изпратено": false }).eq("id", id); // allow a retry
     console.error("smtp", e);
     return json({ error: "smtp" }, 500);
   }
   return json({ ok: true });
 });
+
