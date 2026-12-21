@@ -5,7 +5,8 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import nodemailer from "npm:nodemailer@6.9.16";
 
 // ДАННИ НА ТЪРГОВЕЦА – попълни след регистрацията на фирмата (излизат в подвала на писмото).
-const TRADER = "Душички ЕООД, ЕИК 209080474, гр. София 1324, жк. Люлин, бл. 722, вх. Б, ет. 2, ап. 24";
+const SELLER = { name: "„Душички“ ЕООД", eik: "209080474", address: "гр. София 1324, жк. Люлин, бл. 722, вх. Б, ет. 2, ап. 24", mol: "Йоан Павлов Иванов" };
+const TRADER = `${SELLER.name}, ЕИК ${SELLER.eik}, ${SELLER.address}`;
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -115,16 +116,50 @@ Deno.serve(async (req) => {
     <p style="margin:0 0 8px 0;"><a href="https://dushichki.com" style="color:#9a9090;">Общи условия и Политика за поверителност</a> – в подвала на сайта (dushichki.com).</p>
     ${TRADER ? `<p style="margin:0 0 8px 0;">${esc(TRADER)}</p>` : ""}`;
 
+  // Фактура (ако е поискана и поръчката е платена) – пореден номер от таблица invoices.
+  let invoiceHtml = "";
+  const inv = o["Фактура"] as Record<string, string> | null;
+  if (paid && inv) {
+    const { data: invRow } = await sb.from("invoices").select("id, created_at").eq("order_id", id).maybeSingle();
+    if (invRow) {
+      const no = String(invRow.id).padStart(10, "0");
+      const d = new Date(o["Платено_на"] || invRow.created_at).toLocaleDateString("bg-BG", { timeZone: "Europe/Sofia" });
+      const eur2 = (c: number) => "€" + (c / 100).toFixed(2);
+      // Цени по сървърния ценоразпис (както в функцията checkout), не от браузъра.
+      const PRICE: Record<string, number> = { "Худи": 4999, "Блуза": 4199, "Тениска": 3499 };
+      const priceOf = (it: Record<string, unknown>) => (PRICE[String(it["Дреха"])] || 0) + (String(it["Текст"] || "").trim() ? 100 : 0);
+      const ship = ({ "До офис": 269, "До адрес": 528 } as Record<string, number>)[String(o["Доставка"])] ?? 0;
+      const lines = (o.items || []).map((it: Record<string, unknown>) =>
+        `<tr><td style="padding:4px 0;border-bottom:1px solid #eee">${esc(it["Дреха"])} – ${esc(it["Модел"])} (${esc(it["Цвят"])}, ${esc(it["Размер"])})${it["Текст"] ? ", с текст" : ""}</td><td style="padding:4px 6px;text-align:center;border-bottom:1px solid #eee">1</td><td style="padding:4px 0;text-align:right;border-bottom:1px solid #eee">${eur2(priceOf(it))}</td></tr>`).join("")
+        + (ship ? `<tr><td style="padding:4px 0;border-bottom:1px solid #eee">Доставка – ${esc(o["Куриер"])}, ${esc(String(o["Доставка"]).toLowerCase())}</td><td style="padding:4px 6px;text-align:center;border-bottom:1px solid #eee">1</td><td style="padding:4px 0;text-align:right;border-bottom:1px solid #eee">${eur2(ship)}</td></tr>` : "");
+      invoiceHtml = `
+    <div style="border:1px solid #ddd;border-radius:8px;padding:16px;margin:16px 0;font-size:13px;color:#2b2323">
+      <div style="font-size:18px;font-weight:bold;text-align:center">ФАКТУРА № ${no}</div>
+      <div style="text-align:center;color:#8a7f7f;margin-bottom:12px">Оригинал · Дата на издаване и на данъчното събитие: ${esc(d)}</div>
+      <table role="presentation" width="100%" style="font-size:13px;margin-bottom:10px"><tr>
+        <td style="vertical-align:top;width:50%;padding-right:8px"><b>Доставчик</b><br>${esc(SELLER.name)}<br>ЕИК ${esc(SELLER.eik)}<br>${esc(SELLER.address)}<br>МОЛ: ${esc(SELLER.mol)}</td>
+        <td style="vertical-align:top;width:50%"><b>Получател</b><br>${esc(inv.name)}<br>ЕИК/ЕГН ${esc(inv.eik)}<br>${esc(inv.address)}${inv.mol ? `<br>МОЛ: ${esc(inv.mol)}` : ""}</td>
+      </tr></table>
+      <table role="presentation" width="100%" style="font-size:13px;border-collapse:collapse">
+        <tr><th style="text-align:left;border-bottom:1px solid #ccc">Описание</th><th style="border-bottom:1px solid #ccc">К-во</th><th style="text-align:right;border-bottom:1px solid #ccc">Стойност</th></tr>
+        ${lines}
+        <tr><td colspan="2" style="padding:6px 0;font-weight:bold">Сума за плащане</td><td style="padding:6px 0;text-align:right;font-weight:bold">€${total}</td></tr>
+      </table>
+      <p style="margin:8px 0 0 0">Не се начислява ДДС – основание: чл. 113, ал. 9 от ЗДДС.<br>Начин на плащане: с банкова карта (Stripe), платено на ${esc(d)}${o.stripe_payment ? ` · Трансакция: ${esc(o.stripe_payment)}` : ""}<br>Поръчка № ${num}</p>
+    </div>`;
+    }
+  }
+
   const customerHtml = layout(
     paid ? "Благодарим ти! Поръчката ти е платена ❤️" : "Благодарим ти! Получихме поръчката ти ❤️",
     `Здравей, ${esc(o["Име"])}! ${paid ? "Получихме плащането ти с карта." : "Ще се свържем с теб за плащането и потвърждение."} Изработката отнема до 7 календарни дни, след което пратката тръгва с куриер.`,
-    summary,
+    summary + invoiceHtml,
     `${legalNote}<p style="margin:0;">Въпроси? Просто отговори на този имейл или пиши на <a href="mailto:${esc(from)}" style="color:#9a9090;">${esc(from)}</a></p>`,
   );
   const ownerHtml = layout(
     `Нова поръчка ${num}`,
     `От ${esc(o["Име"])} ${esc(o["Фамилия"])} · ${esc(to)}`,
-    summary,
+    summary + invoiceHtml,
     "Автоматично писмо от dushichki.com",
   );
 
