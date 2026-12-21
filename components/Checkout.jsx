@@ -278,7 +278,7 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
         </label>
         <div className="er" id="cer" role="alert">{cer}</div>
         <button className="btn add" id="pay" style={{ fontSize: '1.1rem' }} type="submit" disabled={busy}>
-          {busy ? 'Подготвяме плащането...' : 'Поръчка със задължение за плащане · ' + eur(total)}
+          {busy ? 'Подготвяме плащането...' : 'Към плащане · ' + eur(total)}
         </button>
         {supabaseEnabled && <p className="hint" style={{ textAlign: 'center', marginTop: 8 }}>На следващата стъпка плащаш с карта. Плащането минава през Stripe – ние не виждаме данните на картата ти.</p>}
         <p style={{ textAlign: 'center', marginTop: 10 }}><button type="button" className="link" onClick={onBack}>← Обратно към количката</button></p>
