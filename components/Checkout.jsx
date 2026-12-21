@@ -1,5 +1,6 @@
 'use client';
-import { supabaseEnabled, submitOrder, loadOffices, startPayment, sendOrderEmail, stripeTestMode } from '../lib/supabase';
+import { supabaseEnabled, submitOrder, loadOffices, startPayment, sendOrderEmail, stripeTestMode, confirmPayment } from '../lib/supabase';
+import StripePay from './StripePay';
 import { useEffect, useMemo, useState } from 'react';
 import { COURIER, SHIP, KIND, DESIGNS, img, eur } from '../lib/data';
 import { HALO } from './Icons';
@@ -21,7 +22,7 @@ function Field({ id, ph, value, onChange, err, type = 'text', ...rest }) {
 
 const EMPTY = { c1: '', c1b: '', c2: '', c3: '', 'd-city': '', office: '', oq: '', 'd-street': '', 'd-no': '', 'd-apt': '', 'd-block': '', 'd-zip': '', 'd-note': '', 'd-office': '' };
 
-export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, onBack, onSaved }) {
+export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, onBack, onSaved, onPaid }) {
   const [f, setF] = useState({ ...EMPTY, c1: (user?.name || '').split(' ')[0], c1b: (user?.name || '').split(' ').slice(1).join(' '), c2: user?.email || '' });
   const [courier, setCourier] = useState('econt');
   const [type, setType] = useState('office');
@@ -31,6 +32,7 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
   const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [listOpen, setListOpen] = useState(false); // списъкът с офиси е прибран, след като офис е избран
+  const [payForm, setPayForm] = useState(null); // { id, sid, pk, cs } – вградената форма на Stripe
   const [testPay] = useState(() => supabaseEnabled && typeof window !== 'undefined' && stripeTestMode());
   const cardPay = testPay; // с live ключ в Supabase плащането с карта е включено за всички
 
@@ -121,6 +123,7 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
           items: cart.map((i) => ({ type: i.type, design: i.design, color: i.color, size: i.size, text: i.text, story: i.story, notes: i.notes, photo: i.photo, halo: i.halo, halo_who: i.halo_who, unit: i.unit })),
         });
         const p = await startPayment(id);
+        if (p.client_secret) { setPayForm({ id, sid: p.session_id, pk: p.publishable_key, cs: p.client_secret }); setBusy(false); return; } // формата за карта – в сайта
         if (p.url) { location.href = p.url; return; } // към защитената страница на Stripe
         await sendOrderEmail(id); // плащането с карта е изключено – поръчка без плащане, както досега
         onSaved(id, v('c2'));
@@ -137,6 +140,16 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
   }
 
   const manual = R && R.manual;
+  if (payForm) {
+    return (
+      <StripePay publishableKey={payForm.pk} clientSecret={payForm.cs} total={eur(total)} onBack={() => setPayForm(null)}
+        onComplete={async () => {
+          let order = String(payForm.id).slice(0, 8).toUpperCase();
+          try { const r = await confirmPayment(payForm.id, payForm.sid); if (r && r.order) order = r.order; } catch (e) { /* webhook-ът ще я отбележи */ }
+          onPaid(order);
+        }} />
+    );
+  }
   return (
     <>
       <h2>Поръчка</h2>

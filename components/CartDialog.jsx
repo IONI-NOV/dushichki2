@@ -21,7 +21,8 @@ export default function CartDialog({ open, onClose, view, setView, cart, removeI
         {view.name === 'gate' && <Gate setView={setView} setGuestOK={setGuestOK} />}
         {view.name === 'checkout' && (
           <Checkout cart={cart} subtotal={subtotal} user={user} apiOk={apiOk} cfg={cfg} openLegal={openLegal} onBack={() => setView({ name: 'cart' })}
-            onSaved={(order, email) => { clearCart(); setView({ name: 'thanks', order, email, saved: true }); }} />
+            onSaved={(order, email) => { clearCart(); setView({ name: 'thanks', order, email, saved: true }); }}
+            onPaid={(order) => { clearCart(); setView({ name: 'thanks', order }); }} />
         )}
         {view.name === 'login' && (
           <Auth mode={view.mode} toCheckout={view.toCheckout} apiOk={apiOk} setView={setView}

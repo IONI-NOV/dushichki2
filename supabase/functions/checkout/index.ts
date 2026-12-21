@@ -1,8 +1,8 @@
 // Плащане с карта през Stripe Checkout.
-//   { action: "create", order_id, test? }        -> { url } (пренасочване към Stripe) или { disabled: true }
+//   { action: "create", order_id, test?, embedded? } -> { client_secret, publishable_key, session_id } (форма в сайта) | { url } | { disabled: true }
 //   { action: "confirm", order_id, session_id }  -> { paid, order }
 // Цената се смята тук, на сървъра, по данните на поръчката – не се взима от браузъра.
-// Secret (Supabase → Edge Functions → Secrets): STRIPE_SECRET_KEY – тестов (sandbox) или истински ключ от Stripe.
+// Secrets (Supabase → Edge Functions → Secrets): STRIPE_SECRET_KEY и STRIPE_PUBLISHABLE_KEY от Stripe (тестови или истински).
 // С тестов ключ плащането е включено само за посещения с ?stripe=test, за да не попадат истински клиенти на тестово плащане.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -97,12 +97,15 @@ Deno.serve(async (req) => {
     if (o["Статус"] !== "Нова") return json({ error: "Тази поръчка вече е платена или приключена." }, 409);
     if (Date.now() - new Date(o["Дата"]).getTime() > 60 * 60 * 1000) return json({ error: "Поръчката е изтекла. Направи я отново." }, 409);
 
-    // Ако вече има отворена сесия за поръчката – върни нея, вместо да правиш нова.
+    // Стара отворена сесия за същата поръчка – затваря се, за да не може да се плати два пъти.
     if (o.stripe_session) {
       const old = await stripe("checkout/sessions/" + o.stripe_session);
-      if (old.status === "open" && old.url) return json({ url: old.url });
       if (old.payment_status === "paid") return json({ error: "Тази поръчка вече е платена." }, 409);
+      if (old.status === "open") await stripe("checkout/sessions/" + o.stripe_session + "/expire", { form: {} });
     }
+    // Вградена форма в сайта, ако е зададен публичният ключ (STRIPE_PUBLISHABLE_KEY); иначе – страница на Stripe.
+    const pk = Deno.env.get("STRIPE_PUBLISHABLE_KEY") || "";
+    const embedded = body.embedded === true && pk.startsWith("pk_") && (pk.split("_")[1] === "test") === testKey;
 
     const { lines, total } = priceOrder(o);
     if (total !== Number(o["Сума_евроцента"])) await sb.from("orders").update({ "Сума_евроцента": total }).eq("id", id);
@@ -116,17 +119,30 @@ Deno.serve(async (req) => {
       "metadata[order_id]": id,
       "payment_intent_data[metadata][order_id]": id,
       "payment_intent_data[description]": `Поръчка ${num} – Душички`,
-      success_url: `${origin}/?paid=${id}&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${origin}/?canceled=1`,
     };
+    const back = `${origin}/?paid=${id}&session_id={CHECKOUT_SESSION_ID}`;
+    if (embedded) {
+      form.ui_mode = "embedded_page";
+      form.return_url = back;
+      form.redirect_on_completion = "if_required"; // карта – без пренасочване; банкови методи – връщат се на back
+    } else {
+      form.success_url = back;
+      form.cancel_url = `${origin}/?canceled=1`;
+    }
     lines.forEach((l, i) => {
       form[`line_items[${i}][quantity]`] = "1";
       form[`line_items[${i}][price_data][currency]`] = "eur";
       form[`line_items[${i}][price_data][unit_amount]`] = String(l.amount);
       form[`line_items[${i}][price_data][product_data][name]`] = l.name;
     });
-    const s = await stripe("checkout/sessions", { form });
+    let s;
+    try { s = await stripe("checkout/sessions", { form }); } catch (e) {
+      if (!embedded) throw e;
+      form.ui_mode = "embedded"; // по-стара версия на API-то
+      s = await stripe("checkout/sessions", { form });
+    }
     await sb.from("orders").update({ stripe_session: s.id }).eq("id", id).eq("Статус", "Нова");
+    if (embedded) return json({ client_secret: s.client_secret, publishable_key: pk, session_id: s.id });
     return json({ url: s.url });
   } catch (e) {
     console.error(e);
