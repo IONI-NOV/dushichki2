@@ -31,6 +31,7 @@ export default function StripePay({ publishableKey, clientSecret, total, onCompl
     <>
       <h2>Плащане</h2>
       <p className="hint" style={{ marginBottom: 12 }}>Общо за плащане: <b>{total}</b>. Данните на картата отиват директно в Stripe – ние не ги виждаме.</p>
+      {publishableKey.startsWith('pk_test_') && <p className="hint" style={{ marginBottom: 12 }}><b>Тестов режим:</b> използвай карта 4242 4242 4242 4242, произволна бъдеща дата и CVC. Истински пари не се теглят.</p>}
       {!ready && !err && <p className="hint">Зареждаме формата за плащане...</p>}
       <div ref={box} id="stripe-pay" style={{ minHeight: ready ? 0 : 200 }} />
       {err && <div className="er" role="alert">{err}</div>}

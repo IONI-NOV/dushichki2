@@ -1,6 +1,6 @@
 'use client';
 import { D1 } from '../lib/d1path';
-import { supabaseEnabled, currentUser, onUserChange, onAuthEvent, confirmPayment, stripeTestMode } from '../lib/supabase';
+import { supabaseEnabled, currentUser, onUserChange, onAuthEvent, confirmPayment } from '../lib/supabase';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HeartSymbol } from './Icons';
 import ProductDialog from './ProductDialog';
@@ -289,7 +289,7 @@ export default function Shop() {
 
   // връзка с PHP бекенда + връщане от Stripe
   useEffect(() => {
-    if (supabaseEnabled) { stripeTestMode(); afterPay(); return; }
+    if (supabaseEnabled) { afterPay(); return; }
     api('ping').then((j) => {
       setApiOk(true); setCfg(j); setUser(j.user || null);
       afterPay();

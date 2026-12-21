@@ -3,7 +3,7 @@
 //   { action: "confirm", order_id, session_id }  -> { paid, order }
 // Цената се смята тук, на сървъра, по данните на поръчката – не се взима от браузъра.
 // Secrets (Supabase → Edge Functions → Secrets): STRIPE_SECRET_KEY и STRIPE_PUBLISHABLE_KEY от Stripe (тестови или истински).
-// С тестов ключ плащането е включено само за посещения с ?stripe=test, за да не попадат истински клиенти на тестово плащане.
+// С тестови ключове (sandbox) плащането работи с тестови карти, напр. 4242 4242 4242 4242; с истински ключове – с истински карти.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -76,7 +76,7 @@ Deno.serve(async (req) => {
 
   const key = Deno.env.get("STRIPE_SECRET_KEY") || "";
   const testKey = key.split("_")[1] === "test"; // тестов ключ от sandbox
-  if (!key || (testKey && body.test !== true && body.action === "create")) return json({ disabled: true });
+  if (!key) return json({ disabled: true });
 
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const { data: o } = await sb.from("orders").select("*").eq("id", id).maybeSingle();

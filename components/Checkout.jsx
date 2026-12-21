@@ -1,5 +1,5 @@
 'use client';
-import { supabaseEnabled, submitOrder, loadOffices, startPayment, sendOrderEmail, stripeTestMode, confirmPayment } from '../lib/supabase';
+import { supabaseEnabled, submitOrder, loadOffices, startPayment, confirmPayment } from '../lib/supabase';
 import StripePay from './StripePay';
 import { useEffect, useMemo, useState } from 'react';
 import { COURIER, SHIP, KIND, DESIGNS, img, eur } from '../lib/data';
@@ -33,8 +33,6 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
   const [busy, setBusy] = useState(false);
   const [listOpen, setListOpen] = useState(false); // списъкът с офиси е прибран, след като офис е избран
   const [payForm, setPayForm] = useState(null); // { id, sid, pk, cs } – вградената форма на Stripe
-  const [testPay] = useState(() => supabaseEnabled && typeof window !== 'undefined' && stripeTestMode());
-  const cardPay = testPay; // с live ключ в Supabase плащането с карта е включено за всички
 
   const cr = COURIER[courier];
   const R = offs[courier];
@@ -125,8 +123,7 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
         const p = await startPayment(id);
         if (p.client_secret) { setPayForm({ id, sid: p.session_id, pk: p.publishable_key, cs: p.client_secret }); setBusy(false); return; } // формата за карта – в сайта
         if (p.url) { location.href = p.url; return; } // към защитената страница на Stripe
-        await sendOrderEmail(id); // плащането с карта е изключено – поръчка без плащане, както досега
-        onSaved(id, v('c2'));
+        setCer('Плащането с карта в момента не е достъпно. Опитай пак след малко или ни пиши на info@dushichki.com.'); setBusy(false);
       } catch (err) { setCer(err.message); setBusy(false); }
       return;
     }
@@ -281,9 +278,9 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
         </label>
         <div className="er" id="cer" role="alert">{cer}</div>
         <button className="btn add" id="pay" style={{ fontSize: '1.1rem' }} type="submit" disabled={busy}>
-          {busy ? 'Пренасочваме към плащане...' : 'Поръчка със задължение за плащане · ' + eur(total)}
+          {busy ? 'Подготвяме плащането...' : 'Поръчка със задължение за плащане · ' + eur(total)}
         </button>
-        {cardPay && <p className="hint" style={{ textAlign: 'center', marginTop: 8 }}>Плащаш с карта на защитената страница на Stripe. Ние не виждаме данните на картата ти.{testPay ? ' (ТЕСТОВ РЕЖИМ – карта 4242 4242 4242 4242)' : ''}</p>}
+        {supabaseEnabled && <p className="hint" style={{ textAlign: 'center', marginTop: 8 }}>На следващата стъпка плащаш с карта. Плащането минава през Stripe – ние не виждаме данните на картата ти.</p>}
         <p style={{ textAlign: 'center', marginTop: 10 }}><button type="button" className="link" onClick={onBack}>← Обратно към количката</button></p>
       </form>
     </>
