@@ -120,9 +120,10 @@ Deno.serve(async (req) => {
   let invoiceHtml = "";
   const inv = o["Фактура"] as Record<string, string> | null;
   if (paid && inv) {
-    const { data: invRow } = await sb.from("invoices").select("id, created_at").eq("order_id", id).maybeSingle();
+    // Тестово плащане (sandbox) – образец без номер; не е истинска фактура и не влиза в номерацията.
+    const { data: invRow } = o.stripe_test ? { data: { id: 0, created_at: o["Платено_на"] } } : await sb.from("invoices").select("id, created_at").eq("order_id", id).maybeSingle();
     if (invRow) {
-      const no = String(invRow.id).padStart(10, "0");
+      const no = o.stripe_test ? "ТЕСТ (образец, невалидна)" : String(invRow.id).padStart(10, "0");
       const d = new Date(o["Платено_на"] || invRow.created_at).toLocaleDateString("bg-BG", { timeZone: "Europe/Sofia" });
       const eur2 = (c: number) => "€" + (c / 100).toFixed(2);
       // Цени по сървърния ценоразпис (както в функцията checkout), не от браузъра.
@@ -166,12 +167,12 @@ Deno.serve(async (req) => {
   try {
     await smtp.sendMail({
       from: { name: "Душички", address: from }, to, replyTo: from,
-      subject: paid ? `Поръчка №${num} е платена` : `Получихме поръчката ти №${num}`,
+      subject: (o.stripe_test ? "[ТЕСТ] " : "") + (paid ? `Поръчка №${num} е платена` : `Получихме поръчката ти №${num}`),
       html: customerHtml,
     });
     await smtp.sendMail({
       from: { name: "Душички", address: from }, to: Deno.env.get("OWNER_EMAIL") || from, replyTo: to,
-      subject: `${paid ? "Платена" : "Нова"} поръчка ${num} – ${o["Име"]}`,
+      subject: `${o.stripe_test ? "[ТЕСТ] " : ""}${paid ? "Платена" : "Нова"} поръчка ${num} – ${o["Име"]}`,
       html: ownerHtml,
     });
   } catch (e) {

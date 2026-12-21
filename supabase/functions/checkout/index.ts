@@ -53,12 +53,13 @@ async function stripe(path: string, init: { method?: string; form?: Record<strin
 async function markPaid(sb: ReturnType<typeof createClient>, orderId: string, session: Record<string, any>) {
   if (session.payment_status !== "paid" || session.client_reference_id !== orderId) return false;
   const { data } = await sb.from("orders")
-    .update({ "Статус": "Платена", "Платено_на": new Date().toISOString(), stripe_payment: String(session.payment_intent || "") || null })
+    .update({ "Статус": "Платена", "Платено_на": new Date().toISOString(), stripe_payment: String(session.payment_intent || "") || null, stripe_test: session.livemode === false })
     .eq("id", orderId).eq("Статус", "Нова").eq("stripe_session", session.id)
     .select("id, Фактура");
   if (data && data.length) {
     // Поискана фактура – получава следващия пореден номер (таблица invoices).
-    if (data[0]["Фактура"]) await sb.from("invoices").insert({ order_id: orderId });
+    // Номер се дава само при истинско плащане – тестовите (sandbox) не влизат в номерацията.
+    if (data[0]["Фактура"] && session.livemode === true) await sb.from("invoices").insert({ order_id: orderId });
     try {
       await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/order-email", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ order_id: orderId }),

@@ -27,12 +27,13 @@ Deno.serve(async (req) => {
 
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const { data } = await sb.from("orders")
-    .update({ "Статус": "Платена", "Платено_на": new Date().toISOString(), stripe_payment: String(s.payment_intent || "") || null })
+    .update({ "Статус": "Платена", "Платено_на": new Date().toISOString(), stripe_payment: String(s.payment_intent || "") || null, stripe_test: s.livemode === false })
     .eq("id", id).eq("Статус", "Нова").eq("stripe_session", s.id)
     .select("id, Фактура");
   if (data && data.length) {
     // Поискана фактура – получава следващия пореден номер (таблица invoices).
-    if (data[0]["Фактура"]) await sb.from("invoices").insert({ order_id: id });
+    // Номер се дава само при истинско плащане – тестовите (sandbox) не влизат в номерацията.
+    if (data[0]["Фактура"] && s.livemode === true) await sb.from("invoices").insert({ order_id: id });
     try {
       await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/order-email", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ order_id: id }),

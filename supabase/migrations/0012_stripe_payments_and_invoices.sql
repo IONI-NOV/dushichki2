@@ -15,3 +15,6 @@ create table if not exists public.invoices (
 );
 alter table public.invoices enable row level security;
 revoke all on public.invoices from anon, authenticated;
+
+-- Applied as migration "dushichki_orders_stripe_test_flag": тестови (sandbox) плащания – не влизат в номерацията на фактурите.
+alter table public.orders add column if not exists stripe_test boolean not null default false;
