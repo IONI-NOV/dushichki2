@@ -24,7 +24,7 @@ const EMPTY = { c1: '', c1b: '', c2: '', c3: '', 'd-city': '', office: '', oq: '
 
 export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, onBack, onSaved, onPaid }) {
   const [f, setF] = useState({ ...EMPTY, c1: (user?.name || '').split(' ')[0], c1b: (user?.name || '').split(' ').slice(1).join(' '), c2: user?.email || '' });
-  const [courier, setCourier] = useState('econt');
+  const courier = 'econt'; // доставка само с Еконт
   const [type, setType] = useState('office');
   const [offs, setOffs] = useState({});
   const [errs, setErrs] = useState({});
@@ -76,7 +76,6 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
     setErrs((e) => ({ ...e, 'd-city': '', 'd-office': '' }));
     setCer('');
   };
-  const pickCourier = (c) => { setCourier(c); setF((s) => ({ ...s, office: '', oq: '', ...(type === 'office' ? { 'd-city': '' } : {}) })); };
 
   const shipCents = supabaseEnabled ? (type === 'office' ? SHIP.office : SHIP.address) : (apiOk ? (type === 'office' ? cfg.ship_office : cfg.ship_address) : 0);
   const total = subtotal + shipCents;
@@ -184,12 +183,7 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
           </>
         )}
 
-        <h3>Доставка</h3>
-        <div className="seg big" role="group" aria-label="Куриер">
-          {Object.keys(COURIER).map((c) => (
-            <button key={c} type="button" data-cr={c} aria-pressed={courier === c} onClick={() => pickCourier(c)}>{COURIER[c]}</button>
-          ))}
-        </div>
+        <h3>Доставка с Еконт</h3>
         <div className="rad" role="radiogroup" aria-label="Начин на доставка">
           <label><input type="radio" name="ty" value="office" checked={type === 'office'} onChange={() => setType('office')} />До офис</label>
           <label><input type="radio" name="ty" value="address" checked={type === 'address'} onChange={() => setType('address')} />До адрес</label>

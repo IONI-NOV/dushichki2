@@ -861,3 +861,9 @@ body:after{display:none!important}
 dialog .cl.bk{left:22px;right:auto}
 dialog .cl.bk:hover{transform:scale(1.08) translateX(-2px)}
 @media(max-width:600px){dialog .cl.bk{left:12px;right:auto;top:12px}}
+
+/* фон зад прозорците: само червеникав, без размазване */
+dialog::backdrop{-webkit-backdrop-filter:none;backdrop-filter:none}
+/* прозорците изскачат с накъсаната анимация на картите с дрехите */
+dialog[open],dialog[open]:is(.sm,.md){animation:cardChop .6s steps(1,end) both}
+@media(max-width:600px){dialog[open]{animation:cardChop .6s steps(1,end) both}}
