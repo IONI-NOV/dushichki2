@@ -9,18 +9,25 @@ import { checkEmail } from '../lib/email';
 import { checkPhone } from '../lib/phone';
 
 // Поле с рамка и червено съобщение за грешка (извън Checkout, за да не губи фокус при писане)
+// задължително поле: текстът се показва като placeholder, а звездичката е червена
+function Req({ ph }) {
+  if (!ph.endsWith(' *')) return null;
+  return <span className="ph" aria-hidden="true">{ph.slice(0, -2)} <b>*</b></span>;
+}
+
 function Field({ id, ph, value, onChange, err, type = 'text', ...rest }) {
   return (
     <>
       <div className={'f2' + (err ? ' bad' : '')} id={'f-' + id}>
-        <input id={id} type={type} placeholder={ph} aria-label={ph.replace(' *', '')} value={value} onChange={(e) => onChange(e.target.value)} {...rest} />
+        <input id={id} type={type} placeholder={ph.endsWith(' *') ? ' ' : ph} aria-label={ph.replace(' *', '')} value={value} onChange={(e) => onChange(e.target.value)} {...rest} />
+        <Req ph={ph} />
       </div>
       <div className="fe" id={'e-' + id}>{err || ''}</div>
     </>
   );
 }
 
-const EMPTY = { c1: '', c1b: '', c2: '', c3: '', 'd-city': '', office: '', oq: '', 'd-street': '', 'd-no': '', 'd-apt': '', 'd-block': '', 'd-zip': '', 'd-note': '', 'd-office': '', 'i-name': '', 'i-eik': '', 'i-addr': '', 'i-mol': '' };
+const EMPTY = { c1: '', c1b: '', c2: '', c3: '', 'd-city': '', office: '', oq: '', 'd-street': '', 'd-no': '', 'd-apt': '', 'd-block': '', 'd-zip': '', 'd-note': '', 'd-office': '' };
 
 export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, onBack, onSaved, onPaid }) {
   const [f, setF] = useState({ ...EMPTY, c1: (user?.name || '').split(' ')[0], c1b: (user?.name || '').split(' ').slice(1).join(' '), c2: user?.email || '' });
@@ -30,7 +37,6 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
   const [errs, setErrs] = useState({});
   const [cer, setCer] = useState('');
   const [accepted, setAccepted] = useState(false);
-  const [wantInv, setWantInv] = useState(false); // „Искам фактура“
   const [busy, setBusy] = useState(false);
   const [listOpen, setListOpen] = useState(false); // списъкът с офиси е прибран, след като офис е избран
   const [payForm, setPayForm] = useState(null); // { id, sid, pk, cs } – вградената форма на Stripe
@@ -109,13 +115,6 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
       Object.assign(delivery, { city: v('d-city'), street: v('d-street'), street_no: v('d-no'), apt: v('d-apt'), block: v('d-block'), zip: v('d-zip'), office_text: v('d-note') });
     }
     setErrs(er); setCer('');
-    let invoice = null;
-    if (wantInv) {
-      if (v('i-name').length < 2) er['i-name'] = 'Въведи име на фирмата или трите си имена.';
-      if (!/^\d{9}(\d{4})?$|^\d{10}$/.test(v('i-eik'))) er['i-eik'] = 'ЕИК (9 или 13 цифри) или ЕГН (10 цифри).';
-      if (v('i-addr').length < 5) er['i-addr'] = 'Въведи адрес по регистрация.';
-      invoice = { name: v('i-name'), eik: v('i-eik'), address: v('i-addr'), mol: v('i-mol') };
-    }
     if (Object.keys(er).length) return setCer('Провери маркираните полета.');
     if (!accepted) return setCer('Трябва да приемеш Общите условия и Политиката за поверителност.');
     if (!apiOk && !supabaseEnabled) return setCer('Плащането работи на качения сайт със сървъра (api.php). В този преглед то не е свързано.');
@@ -124,7 +123,7 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
     if (supabaseEnabled) {
       try {
         const id = await submitOrder({
-          customer: { first: v('c1'), last: v('c1b'), email: v('c2'), phone: v('c3') }, delivery, courier, invoice,
+          customer: { first: v('c1'), last: v('c1b'), email: v('c2'), phone: v('c3') }, delivery, courier,
           items: cart.map((i) => ({ type: i.type, design: i.design, color: i.color, size: i.size, text: i.text, story: i.story, notes: i.notes, photo: i.photo, halo: i.halo, halo_who: i.halo_who, unit: i.unit })),
         });
         const p = await startPayment(id);
@@ -168,20 +167,6 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
           <div><Field id="c3" type="tel" ph="Телефон *" value={f.c3} onChange={set('c3')} err={errs.c3} autoComplete="tel" /></div>
         </div>
 
-        <label className="ck" style={{ marginTop: 10 }}>
-          <input type="checkbox" checked={wantInv} onChange={(e) => setWantInv(e.target.checked)} /><span>Искам фактура</span>
-        </label>
-        {wantInv && (
-          <>
-            <Field id="i-name" ph="Фирма (или трите имена) *" value={f['i-name']} onChange={set('i-name')} err={errs['i-name']} autoComplete="organization" />
-            <div className="row">
-              <div><Field id="i-eik" ph="ЕИК / ЕГН *" value={f['i-eik']} onChange={set('i-eik')} err={errs['i-eik']} inputMode="numeric" /></div>
-              <div><Field id="i-mol" ph="МОЛ" value={f['i-mol']} onChange={set('i-mol')} /></div>
-            </div>
-            <Field id="i-addr" ph="Адрес по регистрация *" value={f['i-addr']} onChange={set('i-addr')} err={errs['i-addr']} />
-            <p className="hint">Фактурата идва по имейл след плащането.</p>
-          </>
-        )}
 
         <h3>Доставка с Еконт</h3>
         <div className="rad" role="radiogroup" aria-label="Начин на доставка">
@@ -206,8 +191,8 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
             <>
               <datalist id="cl">{cities.map((c) => <option key={c} value={c} />)}</datalist>
               <div className={'f2' + (errs['d-city'] ? ' bad' : '')} id="f-d-city">
-                <input id="d-city" type="text" list="cl" placeholder="Град *" aria-label="Град" autoComplete="off"
-                  value={f['d-city']} onChange={(e) => setCity(e.target.value)} />
+                <input id="d-city" type="text" list="cl" placeholder=" " aria-label="Град" autoComplete="off"
+                  value={f['d-city']} onChange={(e) => setCity(e.target.value)} /><Req ph="Град *" />
               </div>
               <div className="fe" id="e-d-city">{errs['d-city'] || ''}</div>
               <input type="hidden" id="d-office" value={sel} readOnly />
@@ -243,8 +228,8 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
             <>
               <datalist id="cl">{cities.map((c) => <option key={c} value={c} />)}</datalist>
               <div className={'f2' + (errs['d-city'] ? ' bad' : '')} id="f-d-city">
-                <input id="d-city" type="text" list={manual ? undefined : 'cl'} placeholder="Град *" aria-label="Град" autoComplete="address-level2"
-                  value={f['d-city']} onChange={(e) => setCity(e.target.value)} />
+                <input id="d-city" type="text" list={manual ? undefined : 'cl'} placeholder=" " aria-label="Град" autoComplete="address-level2"
+                  value={f['d-city']} onChange={(e) => setCity(e.target.value)} /><Req ph="Град *" />
               </div>
               <div className="fe" id="e-d-city">{errs['d-city'] || ''}</div>
               <Field id="d-street" ph="Улица / квартал *" value={f['d-street']} onChange={set('d-street')} err={errs['d-street']} autoComplete="address-line1" />

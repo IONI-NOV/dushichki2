@@ -864,6 +864,11 @@ dialog .cl.bk:hover{transform:scale(1.08) translateX(-2px)}
 
 /* фон зад прозорците: само червеникав, без размазване */
 dialog::backdrop{-webkit-backdrop-filter:none;backdrop-filter:none}
-/* прозорците изскачат с накъсаната анимация на картите с дрехите */
-dialog[open],dialog[open]:is(.sm,.md){animation:cardChop .6s steps(1,end) both}
-@media(max-width:600px){dialog[open]{animation:cardChop .6s steps(1,end) both}}
+/* само прозорецът на дреха изскача с накъсаната анимация; количката, размерите и правилата – с плавната */
+dialog[open]:not(.sm):not(.md){animation:cardChop .6s steps(1,end) both}
+@media(max-width:600px){dialog[open]:not(.sm):not(.md){animation:cardChop .6s steps(1,end) both}}
+
+/* placeholder на задължително поле с червена звездичка */
+.f2 .ph{position:absolute;left:17px;top:0;height:52px;display:flex;align-items:center;pointer-events:none;text-transform:uppercase;color:#8a5a5a;font-size:16px;white-space:nowrap;overflow:hidden;max-width:calc(100% - 34px)}
+.f2 .ph b{color:var(--red);font-weight:700;margin-left:.25em}
+.f2 input:not(:placeholder-shown)+.ph{display:none}
