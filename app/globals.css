@@ -856,3 +856,8 @@ body:after{display:none!important}
 .drop.has #pv img{margin:0;width:auto;height:auto;max-width:100%;max-height:88px;object-fit:contain;border-radius:10px;box-shadow:0 1px 5px rgba(60,0,10,.18)}
 .drop.has label{grid-area:lb;justify-self:center;align-self:end;margin:0 0 6px}
 .drop.has #fn{grid-area:fn;align-self:start;justify-self:center;word-break:break-word;min-width:0}
+
+/* копче „назад“ в плащането – като ×, но вляво */
+dialog .cl.bk{left:22px;right:auto}
+dialog .cl.bk:hover{transform:scale(1.08) translateX(-2px)}
+@media(max-width:600px){dialog .cl.bk{left:12px;right:auto;top:12px}}
