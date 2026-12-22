@@ -37,7 +37,6 @@ export default function StripePay({ publishableKey, clientSecret, total, onCompl
       {!ready && !err && <p className="hint">Зареждаме формата за плащане...</p>}
       <div ref={box} id="stripe-pay" style={{ minHeight: ready ? 0 : 200 }} />
       {err && <div className="er" role="alert">{err}</div>}
-      <p style={{ textAlign: 'center', marginTop: 14 }}><button type="button" className="link" onClick={onBack}>← Обратно към поръчката</button></p>
     </>
   );
 }
