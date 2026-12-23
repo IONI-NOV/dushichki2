@@ -116,6 +116,8 @@ Deno.serve(async (req) => {
     const origin = ORIGINS.includes(req.headers.get("origin") || "") ? req.headers.get("origin")! : ORIGINS[0];
     const form: Record<string, string> = {
       mode: "payment",
+      // само банкова карта (вкл. Apple Pay / Google Pay с карта) – алтернативният режим по Н-18 е за плащания с карта
+      "payment_method_types[0]": "card",
       locale: "bg",
       client_reference_id: id,
       customer_email: String(o["Имейл"] || ""),
