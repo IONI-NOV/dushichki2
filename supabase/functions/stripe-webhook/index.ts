@@ -34,6 +34,14 @@ Deno.serve(async (req) => {
     // Поискана фактура – получава следващия пореден номер (таблица invoices).
     // Номер се дава само при истинско плащане – тестовите (sandbox) не влизат в номерацията.
     if (data[0]["Фактура"] && s.livemode === true) await sb.from("invoices").insert({ order_id: id });
+    // Електронна бележка по Н-18 (чл. 52о) – пореден 10-цифрен номер само при истинско плащане.
+    if (s.livemode === true) {
+      const { error: re } = await sb.from("receipts").insert({
+        order_id: id, order_no: String(id).slice(0, 8).toUpperCase(),
+        amount_cents: Number(s.amount_total), payment_ref: String(s.payment_intent || s.id),
+      });
+      if (re) console.error("receipt", re.message);
+    }
     try {
       await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/order-email", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ order_id: id }),

@@ -3,10 +3,20 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import nodemailer from "npm:nodemailer@6.9.16";
+import QRCode from "npm:qrcode@1.5.4";
 
 // ДАННИ НА ТЪРГОВЕЦА – попълни след регистрацията на фирмата (излизат в подвала на писмото).
 const SELLER = { name: "„Душички“ ЕООД", eik: "209080474", address: "гр. София 1324, жк. Люлин, бл. 722, вх. Б, ет. 2, ап. 24", mol: "Йоан Павлов Иванов" };
 const TRADER = `${SELLER.name}, ЕИК ${SELLER.eik}, ${SELLER.address}`;
+// Уникален номер на електронния магазин от НАП (Приложение № 33, чл. 52р от Наредба Н-18)
+const NAP_SHOP = "RF0009037";
+
+// Дата и час по българско време: { d: "2027-01-05", t: "14:03:09", bg: "05.01.2027" }
+function sofia(when: string | Date) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Sofia", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date(when)).map((x) => [x.type, x.value]));
+  return { d: `${p.year}-${p.month}-${p.day}`, t: `${p.hour}:${p.minute}:${p.second}`, bg: `${p.day}.${p.month}.${p.year}` };
+}
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -151,16 +161,75 @@ Deno.serve(async (req) => {
     }
   }
 
+  // ЕЛЕКТРОННА БЕЛЕЖКА по Наредба Н-18 (алтернативен режим, чл. 52о) – само за платени поръчки.
+  // Истинско плащане: пореден 10-цифрен номер от таблица receipts. Тестово (sandbox): „ТЕСТ“, без номер, не се отчита.
+  let receiptHtml = "";
+  let qrPng: Buffer | null = null; // nodemailer иска Buffer
+  if (paid) {
+    let rc: { id: number; issued_at: string; payment_ref: string; amount_cents: number } | null = null;
+    if (o.stripe_test) rc = { id: 0, issued_at: o["Платено_на"] || new Date().toISOString(), payment_ref: String(o.stripe_payment || o.stripe_session || ""), amount_cents: Number(o["Сума_евроцента"]) };
+    else {
+      const { data } = await sb.from("receipts").select("id, issued_at, payment_ref, amount_cents").eq("order_id", id).maybeSingle();
+      rc = data;
+      if (!rc) console.error("receipt missing for paid live order", id);
+    }
+    if (rc) {
+      const no = o.stripe_test ? "ТЕСТ – невалиден документ" : String(rc.id).padStart(10, "0");
+      const when = sofia(rc.issued_at);
+      const amount = (rc.amount_cents / 100).toFixed(2);
+      // QR (Приложение 18а): номер на е-магазина*номер на поръчката*номер на трансакцията*дата*час*сума
+      const qrText = [NAP_SHOP, num, rc.payment_ref, when.d, when.t, amount].join("*");
+      try { qrPng = (await QRCode.toBuffer(qrText, { width: 240, margin: 1, errorCorrectionLevel: "M" })) as Buffer; } catch (e) { console.error("qr", e); }
+      const e2 = (c: number) => (c / 100).toFixed(2).replace(".", ",") + " €";
+      const PRICE: Record<string, number> = { "Худи": 4999, "Блуза": 4199, "Тениска": 3499 };
+      const priceOf = (it: Record<string, unknown>) => (PRICE[String(it["Дреха"])] || 0) + (String(it["Текст"] || "").trim() ? 100 : 0);
+      const ship = ({ "До офис": 269, "До адрес": 528 } as Record<string, number>)[String(o["Доставка"])] ?? 0;
+      const lines: [string, number][] = (o.items || []).map((it: Record<string, unknown>) =>
+        [`${it["Дреха"]} – ${it["Модел"]} (${it["Цвят"]}, ${it["Размер"]})${String(it["Текст"] || "").trim() ? ", с текст" : ""}`, priceOf(it)] as [string, number]);
+      if (ship) lines.push([`Доставка – ${o["Куриер"]}, ${String(o["Доставка"]).toLowerCase()}`, ship]);
+      const th = "padding:8px 6px;font-size:11px;color:#6b6b6b;text-transform:uppercase;text-align:left;background:#f4f4f6";
+      const td = "padding:8px 6px;font-size:13px;border-bottom:1px solid #eee;vertical-align:top";
+      const rowsHtml = lines.map(([n, c], i) => `<tr><td style="${td};color:#999">${i + 1}</td><td style="${td}">${esc(n)}</td><td style="${td};text-align:center">1</td><td style="${td};text-align:right;white-space:nowrap">${e2(c)}</td><td style="${td};text-align:center">А</td><td style="${td};text-align:right;white-space:nowrap">${e2(c)}</td></tr>`).join("");
+      const box = "background:#f4f4f6;border-radius:6px;padding:12px;font-size:12px;line-height:1.6;color:#444;vertical-align:top";
+      const lbl = "font-size:10px;color:#888;text-transform:uppercase";
+      receiptHtml = `
+    <div style="border:1px solid #e3e3e3;border-radius:10px;padding:20px;margin:20px 0;color:#222;font-family:Arial,Helvetica,sans-serif">
+      ${o.stripe_test ? `<div style="background:#fff3cd;color:#7a5b00;border-radius:6px;padding:8px;font-size:12px;text-align:center;margin-bottom:12px">ТЕСТОВО ПЛАЩАНЕ (sandbox) – това не е валиден документ и не се отчита пред НАП.</div>` : ""}
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>
+        <td style="vertical-align:top"><div style="font-size:20px;font-weight:bold;letter-spacing:.5px">ЕЛЕКТРОННА БЕЛЕЖКА</div>
+          <div style="font-size:14px;color:#555;margin-top:4px">№ ${esc(no)} – ${when.bg} г., ${when.t} ч.</div></td>
+        <td style="width:120px;text-align:right;vertical-align:top">${qrPng ? `<img src="cid:qr-receipt" width="110" height="110" alt="QR код" style="display:block;margin-left:auto">` : ""}</td>
+      </tr></table>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:14px 0"><tr>
+        <td style="${box};width:50%"><div style="${lbl}">Доставчик</div><b>${esc(SELLER.name)}</b><br>ЕИК: ${esc(SELLER.eik)}<br>Адрес: ${esc(SELLER.address)}<br>Имейл: ${esc(from)}</td>
+        <td style="width:10px"></td>
+        <td style="${box};width:50%"><div style="${lbl}">Клиент</div><b>${esc(o["Име"])} ${esc(o["Фамилия"])}</b><br>${o["Адрес"] ? `Адрес: ${esc(o["Адрес"])}<br>` : ""}Имейл: ${esc(to)}</td>
+      </tr></table>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse">
+        <tr><th style="${th}">№</th><th style="${th}">Продукт</th><th style="${th};text-align:center">Кол.</th><th style="${th};text-align:right">Ед. цена</th><th style="${th};text-align:center">Дан. група</th><th style="${th};text-align:right">Общо</th></tr>
+        ${rowsHtml}
+        <tr><td colspan="5" style="padding:10px 6px 2px;font-size:15px;font-weight:bold">Общо</td><td style="padding:10px 6px 2px;text-align:right;font-size:15px;font-weight:bold;color:${RED};white-space:nowrap">${e2(rc.amount_cents)}</td></tr>
+        <tr><td colspan="6" style="padding:2px 6px 8px;font-size:11px;color:#777">Не се начислява ДДС – основание: чл. 113, ал. 9 от ЗДДС (данъчна група „А“).</td></tr>
+      </table>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4f4f6;border-radius:6px;margin-top:8px"><tr>
+        <td style="padding:12px;font-size:13px;vertical-align:top;width:50%"><div style="${lbl}">Номер на поръчка</div><b>${esc(num)}</b><div style="${lbl};margin-top:8px">Начин на плащане</div><b>Банкова карта – доставчик на платежни услуги</b><div style="${lbl};margin-top:8px">Номер на трансакция</div><b style="word-break:break-all">${esc(rc.payment_ref)}</b></td>
+        <td style="padding:12px;font-size:13px;vertical-align:top;width:50%"><div style="${lbl}">Дата на поръчка</div><b>${sofia(o["Дата"]).bg} г.</b><div style="${lbl};margin-top:8px">Платежен метод</div><b>Stripe</b><div style="${lbl};margin-top:8px">Уникален номер на е-магазина (НАП)</div><b>${NAP_SHOP}</b></td>
+      </tr></table>
+      <div style="font-size:10px;color:#999;text-align:center;margin-top:10px">Документ по чл. 52о от Наредба № Н-18/2006 г. · dushichki.com</div>
+    </div>`;
+    }
+  }
+
   const customerHtml = layout(
     paid ? "Благодарим ти! Поръчката ти е платена ❤️" : "Благодарим ти! Получихме поръчката ти ❤️",
     `Здравей, ${esc(o["Име"])}! ${paid ? "Получихме плащането ти с карта." : "Ще се свържем с теб за плащането и потвърждение."} Изработката отнема до 7 календарни дни, след което пратката тръгва с куриер.`,
-    summary + invoiceHtml,
+    receiptHtml + summary + invoiceHtml,
     `${legalNote}<p style="margin:0;">Въпроси? Просто отговори на този имейл или пиши на <a href="mailto:${esc(from)}" style="color:#9a9090;">${esc(from)}</a></p>`,
   );
   const ownerHtml = layout(
     `Нова поръчка ${num}`,
     `От ${esc(o["Име"])} ${esc(o["Фамилия"])} · ${esc(to)}`,
-    summary + invoiceHtml,
+    receiptHtml + summary + invoiceHtml,
     "Автоматично писмо от dushichki.com",
   );
 
@@ -168,11 +237,13 @@ Deno.serve(async (req) => {
     await smtp.sendMail({
       from: { name: "Душички", address: from }, to, replyTo: from,
       subject: (o.stripe_test ? "[ТЕСТ] " : "") + (paid ? `Поръчка №${num} е платена` : `Получихме поръчката ти №${num}`),
+attachments: qrPng ? [{ filename: "qr.png", content: qrPng, cid: "qr-receipt", contentType: "image/png" }] : undefined,
       html: customerHtml,
     });
     await smtp.sendMail({
       from: { name: "Душички", address: from }, to: Deno.env.get("OWNER_EMAIL") || from, replyTo: to,
       subject: `${o.stripe_test ? "[ТЕСТ] " : ""}${paid ? "Платена" : "Нова"} поръчка ${num} – ${o["Име"]}`,
+attachments: qrPng ? [{ filename: "qr.png", content: qrPng, cid: "qr-receipt", contentType: "image/png" }] : undefined,
       html: ownerHtml,
     });
   } catch (e) {
