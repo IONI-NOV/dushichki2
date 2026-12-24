@@ -870,14 +870,14 @@ dialog::backdrop{-webkit-backdrop-filter:none;backdrop-filter:none}
 .f2 .ph b{color:var(--red);font-weight:700;margin-left:.25em}
 .f2 input:not(:placeholder-shown)+.ph{display:none}
 
-/* Накъсани анимации (по-нисък „кадър“, ~9–12 кадъра/сек), в стила на появяването на дрехите */
-.cf{transition:transform .45s steps(4,end)}
-.card .im img{transition:opacity .35s steps(4,end),transform .4s steps(4,end)}
-.about,.login,.cartb,.btn,.lk,.rad label,.hb,dialog .cl{transition:transform .2s steps(2,end)}
-.hero .btn{transition:opacity 1.2s ease,translate 1.2s ease,transform .2s steps(2,end)}
-.scb{transition:grid-template-rows 1s steps(10,end)}
-.tx{transition:opacity .5s steps(5,end),transform .7s steps(7,end)}
-.nl{transition:transform .6s steps(6,end)}
-.hint{transition:opacity .35s steps(4,end),height .5s steps(5,end)}
-.cv{transition:height .9s steps(9,end)}
-.cv .d3{transition:top .9s steps(9,end),clip-path 3.4s cubic-bezier(.3,.1,.2,1),opacity 1s}
+/* Накъсани анимации (по-нисък „кадър“), без да са по-бавни: първият кадър идва веднага (jump-start) */
+.cf{transition:transform .3s steps(3,jump-start)}
+.card .im img{transition:opacity .25s steps(3,jump-start),transform .3s steps(3,jump-start)}
+.about,.login,.cartb,.btn,.lk,.rad label,.hb,dialog .cl{transition:transform .15s steps(2,jump-start)}
+.hero .btn{transition:opacity 1.2s ease,translate 1.2s ease,transform .15s steps(2,jump-start)}
+.scb{transition:grid-template-rows .7s steps(7,jump-start)}
+.tx{transition:opacity .35s steps(4,jump-start),transform .45s steps(5,jump-start)}
+.nl{transition:transform .4s steps(4,jump-start)}
+.hint{transition:opacity .25s steps(3,jump-start),height .35s steps(4,jump-start)}
+.cv{transition:height .65s steps(7,jump-start)}
+.cv .d3{transition:top .65s steps(7,jump-start),clip-path 3.4s cubic-bezier(.3,.1,.2,1),opacity 1s}
