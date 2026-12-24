@@ -205,8 +205,8 @@ Deno.serve(async (req) => {
 
   const customerHtml = layout(
     paid ? "Благодарим ти! Поръчката ти е платена ❤️" : "Благодарим ти! Получихме поръчката ти ❤️",
-    `Здравей, ${esc(o["Име"])}! ${paid ? "Получихме плащането ти с карта. Електронната бележка ще получиш в отделно писмо." : "Ще се свържем с теб за плащането и потвърждение."} Изработката отнема до 7 календарни дни, след което пратката тръгва с куриер.`,
-    summary + invoiceHtml,
+    `Здравей, ${esc(o["Име"])}! ${paid ? "Получихме плащането ти с карта. Електронната бележка е прикачена към това писмо като PDF." : "Ще се свържем с теб за плащането и потвърждение."} Изработката отнема до 7 календарни дни, след което пратката тръгва с куриер.`,
+    (receiptPdf ? `<div style="background:#eef5ff;border-left:4px solid #6aa3ff;border-radius:4px;padding:12px 14px;font-size:14px;color:#1f3fa8;margin-bottom:16px">📎 Електронна бележка${o.stripe_test ? " (ТЕСТ – образец, не е валиден документ)" : ` № ${esc(receiptNo)}`} – прикачена като PDF (в съответствие с Наредба № Н-18).</div>` : "") + summary + invoiceHtml,
     `${legalNote}<p style="margin:0;">Въпроси? Просто отговори на този имейл или пиши на <a href="mailto:${esc(from)}" style="color:#9a9090;">${esc(from)}</a></p>`,
   );
   const ownerHtml = layout(
@@ -215,21 +215,11 @@ Deno.serve(async (req) => {
     summary + invoiceHtml,
     "Автоматично писмо от dushichki.com",
   );
-  // Писмо „Електронна бележка за поръчка №…“ – кратко, с прикачения PDF.
-  const receiptHtml = layout(
-    `Електронна бележка за поръчка №${num}`,
-    `<span style="color:#8a7f7f;font-size:13px;letter-spacing:.5px;">В СЪОТВЕТСТВИЕ С НАРЕДБА № Н-18</span>`,
-    `${o.stripe_test ? `<div style="background:#fff3cd;color:#7a5b00;border-radius:6px;padding:10px;font-size:13px;text-align:center;margin-bottom:12px">ТЕСТОВО ПЛАЩАНЕ – бележката е образец и не е валиден документ.</div>` : ""}
-    <div style="background:#eef5ff;border-left:4px solid #6aa3ff;border-radius:4px;padding:14px 16px;font-size:15px;color:#1f3fa8;margin-bottom:16px">📎 Електронната бележка е прикачена към този имейл като PDF документ.</div>
-    <div style="background:#faf7f4;border-radius:8px;padding:14px 16px;font-size:14px;color:#5a5050;line-height:1.7">За въпроси относно поръчката пиши ни на:<br>✉️ <a href="mailto:${esc(from)}" style="color:${RED};">${esc(from)}</a></div>`,
-    `<p style="margin:0;">Поздрави,<br>Екипът на Душички</p><p style="margin:8px 0 0 0;">${esc(TRADER)}</p>`,
-  );
-
   try {
     await smtp.sendMail({
       from: { name: "Душички", address: from }, to, replyTo: from,
       subject: (o.stripe_test ? "[ТЕСТ] " : "") + (paid ? `Поръчка №${num} е платена` : `Получихме поръчката ти №${num}`),
-      html: customerHtml,
+      html: customerHtml, attachments: pdfAttach,
     });
     await smtp.sendMail({
       from: { name: "Душички", address: from }, to: Deno.env.get("OWNER_EMAIL") || from, replyTo: to,
@@ -241,15 +231,6 @@ Deno.serve(async (req) => {
     await sb.from("orders").update({ "Писмо_изпратено": false }).eq("id", id); // allow a retry
     console.error("smtp", e);
     return json({ error: "smtp" }, 500);
-  }
-  if (pdfAttach) {
-    try {
-      await smtp.sendMail({
-        from: { name: "Душички", address: from }, to, replyTo: from,
-        subject: `${o.stripe_test ? "[ТЕСТ] " : ""}Електронна бележка за поръчка №${num}`,
-        html: receiptHtml, attachments: pdfAttach,
-      });
-    } catch (e) { console.error("smtp receipt", e); }
   }
   return json({ ok: true });
 });
