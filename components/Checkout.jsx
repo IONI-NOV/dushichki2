@@ -157,7 +157,7 @@ export default function Checkout({ cart, subtotal, user, apiOk, cfg, openLegal, 
     <>
       <h2>Поръчка</h2>
       <form id="ck" noValidate onSubmit={pay}>
-        <h3 style={{ marginTop: 4 }}>Кой получава</h3>
+        <h3 style={{ marginTop: 4 }}>Информация</h3>
         <div className="row">
           <div><Field id="c1" ph="Първо име *" value={f.c1} onChange={set('c1')} err={errs.c1} autoComplete="given-name" /></div>
           <div><Field id="c1b" ph="Фамилия *" value={f.c1b} onChange={set('c1b')} err={errs.c1b} autoComplete="family-name" /></div>
